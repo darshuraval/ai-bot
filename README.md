@@ -1,6 +1,6 @@
-# AI desktop bot
+# AI desktop assistant
 
-An assistant for your Windows PC, powered by Google's Gemini.
+A Windows PC assistant with selectable hosted and local AI providers.
 
 ## Setup
 
@@ -12,12 +12,6 @@ python -m venv venv
 
 ```powershell
 venv\Scripts\python -m pip install -r requirements.txt
-```
-
-Set your Gemini API key, then open a new terminal so it takes effect:
-
-```powershell
-setx GEMINI_API_KEY "your-key-here"
 ```
 
 ## Run
@@ -36,6 +30,33 @@ PowerShell, read and write files, open apps and use the screen. It works step
 by step, shows its activity, and remembers the conversation until you start a
 new one or exit.
 
+On first use, open **Settings** and choose a provider. The app supports Google
+Gemini, OpenAI, Anthropic Claude, custom OpenAI-compatible endpoints, and local
+Ollama. Enter an API key if required, refresh the model list, choose a model,
+and save. Custom endpoints should use an OpenAI-compatible `/v1` API.
+
+**Chat history** reopens saved conversations. In **Settings > Memory**, choose
+manual summaries, automatic summaries, or both; the automatic trigger and
+estimated context budget are configurable. Settings and history stay in the
+main window; deleting a chat or saved key uses an inline confirmation.
+
+**Settings > Usage** shows locally recorded daily (UTC) and weekly requests and
+provider-reported token counts by model. Daily and weekly request warning caps
+are configurable per provider/model. Requests continue after a cap and display
+a warning. Account-level provider quotas are not fetched; most providers do
+not expose them through ordinary model API keys.
+
+Settings, conversation history, memory summaries, and usage data are stored in
+the local `data\` folder, which is excluded from Git. API keys entered in
+Settings are encrypted for the current Windows user with DPAPI. Environment
+variable keys are still supported.
+
+The app only opens a confirmation dialog when requesting full PC access or
+when closing during an active task.
+The access prompt supports **Y** to allow, **N** or **Esc** to decline, and
+Tab/Enter for keyboard navigation. Provider API keys are configured separately
+in **Settings**; they are not entered in the access prompt.
+
 ```text
 You> what is taking up space in my Downloads folder?
 You> write a python script that renames my photos by date
@@ -49,18 +70,21 @@ These run instantly, without the AI: `open notepad`, `open youtube.com`,
 ## Safety
 
 - Before the AI first acts, it asks once for full PC access for this session.
-  Approval covers commands, files, apps, mouse/keyboard, and sending file
-  contents or screenshots to Google. Declining cancels that task.
+  Approval covers commands, files, apps, mouse/keyboard, and sending content
+  or screenshots to the selected provider. Declining cancels that task.
 - Access remains approved until you exit. `--yes` grants it at startup without
   prompting; only use this if you intend to authorize all of those actions.
-- Stop a task with Ctrl+C, or move the mouse into a screen corner.
-- Your requests, command results, accessed file contents and screenshots go to
-  Google.
+- In the terminal interface, Ctrl+C stops a task. Moving the mouse into a
+  screen corner triggers the PyAutoGUI failsafe for desktop actions.
+- Your requests, command results, accessed file contents and screenshots go
+  to the selected provider.
 
 ## Settings
 
-- Models: set `GEMINI_MODELS` to a comma-separated list.
-  `venv\Scripts\python list_models.py` shows what your key can use.
+Provider credentials entered in the UI are encrypted in `data\credentials.dpapi`.
+Model settings are in `data\settings.json`; chats, memory and usage are in
+`data\assistant.sqlite3`. To delete app data, exit the app and remove the
+specific files in `data\`.
 
 ## Tests
 

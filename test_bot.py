@@ -1,8 +1,13 @@
 """Tests that never touch the mouse, keyboard, or network."""
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
+from contextlib import redirect_stdout
+from io import StringIO
 
 import bot
+from data_store import DataStore
 
 
 class ParseTests(unittest.TestCase):
@@ -15,6 +20,18 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(bot.local_parse("type hello in notepad"), [
             {"action": "open_app", "name": "notepad"},
             {"action": "type", "text": "hello"}])
+
+    def test_write_requests_go_to_the_ai(self):
+        self.assertIsNone(bot.local_parse("write down steps to learn dsa"))
+        self.assertIsNone(bot.local_parse("open notepad and write a Python script"))
+
+    @patch("bot.ask", return_value={"action": "reply", "text": "Start with arrays."})
+    def test_write_request_reaches_the_ai_without_becoming_a_type_action(self, ask):
+        output = StringIO()
+        with redirect_stdout(output):
+            bot.handle("write down steps to learn dsa")
+        ask.assert_called_once()
+        self.assertIn("Start with arrays.", output.getvalue())
 
     def test_url_keeps_case(self):
         self.assertEqual(bot.local_parse("open github.com/A/B")[0]["url"],
@@ -105,14 +122,63 @@ class AgentTests(unittest.TestCase):
 
 
 class ModelTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        bot._data_store = DataStore(self.temporary.name)
+        bot._conversation_id = None
+        bot._history_sink = None
+        settings = bot._data_store.get_settings()
+        settings["providers"]["gemini"]["model"] = bot.MODELS[0]
+        bot._data_store.save_settings(settings)
+
+    def tearDown(self):
+        bot._data_store = None
+        self.temporary.cleanup()
+
     def test_retries_without_thinking_setting_on_400(self):
-        refusal = bot.errors.APIError(400, {"error": {"message": "invalid argument"}})
+        refusal = bot.provider_api.ProviderError(
+            "Gemini rejected the thinking configuration", 400)
         reply = type("Reply", (), {"text": '{"steps": []}'})()
-        with patch("bot.call_model", side_effect=[refusal, reply]) as call, \
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                patch("bot.call_model", side_effect=[refusal, reply]) as call, \
                 patch("bot.rejects_thinking_off", set()) as rejected:
             self.assertEqual(bot.ask(["hi"], "system"), {"steps": []})
             self.assertEqual(rejected, {bot.MODELS[0]})
         self.assertEqual(call.call_count, 2)
+
+    def test_model_call_records_reported_tokens_locally(self):
+        response = {
+            "text": '{"action":"reply","text":"ok"}',
+            "input_tokens": 13,
+            "output_tokens": 5,
+        }
+        with patch("bot.provider_api.generate_json", return_value=response):
+            bot.call_model(
+                "model-test", ["hello"], "system", provider="gemini",
+                config={}, api_key="test-key")
+        usage = bot._data_store.get_usage_report()[0]
+        self.assertEqual(usage["daily_calls"], 1)
+        self.assertEqual(usage["daily_input"], 13)
+        self.assertEqual(usage["daily_output"], 5)
+
+    def test_usage_caps_warn_without_blocking_requests(self):
+        settings = bot._data_store.get_settings()
+        settings["usage"]["budgets"] = {
+            f"gemini|{bot.MODELS[0]}": {"daily_calls": 1, "weekly_calls": 1}}
+        bot._data_store.save_settings(settings)
+        bot._data_store.record_usage("gemini", bot.MODELS[0], 10, 5)
+        reply = type("Reply", (), {
+            "text": '{"action":"reply","text":"ok"}',
+            "input_tokens": 2, "output_tokens": 1})()
+        output = StringIO()
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                patch("bot.call_model", return_value=reply) as call_model, \
+                redirect_stdout(output):
+            self.assertEqual(
+                bot.ask(["hello"], "system"),
+                {"action": "reply", "text": "ok"})
+        self.assertIn("daily request limit", output.getvalue())
+        call_model.assert_called_once()
 
 
 if __name__ == "__main__":

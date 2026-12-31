@@ -1,0 +1,12 @@
+1. Asymptotic Notation (Big O)
+2. Arrays & Strings
+3. Hashing
+4. Two Pointers & Sliding Window
+5. Linked Lists
+6. Stacks & Queues
+7. Recursion & Backtracking
+8. Trees (Binary Trees, BST)
+9. Heaps / Priority Queues
+10. Graphs (BFS, DFS, Shortest Path)
+11. Dynamic Programming
+12. Greedy Algorithms
