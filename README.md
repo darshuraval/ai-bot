@@ -1,7 +1,6 @@
 # AI desktop bot
 
-Type a command and the bot does it on your Windows PC. Simple commands run
-instantly; anything else is planned by Google's Gemini.
+An assistant for your Windows PC, powered by Google's Gemini.
 
 ## Setup
 
@@ -27,29 +26,32 @@ setx GEMINI_API_KEY "your-key-here"
 venv\Scripts\python bot.py
 ```
 
-Add `--yes` to skip the confirmation questions.
+## Using it
 
-## Commands
+Ask in plain words. It can answer questions, run PowerShell, read and write
+files, open apps and use the screen. It works step by step, sees each result,
+and remembers the conversation until you type `new` or quit.
 
-| Command | What happens |
-| --- | --- |
-| `open notepad`, `open youtube.com` | Opens an app or website |
-| `search python tutorials` | Google search |
-| `type hello in notepad` | Types text |
-| `press ctrl+s` | Key press |
-| `scroll down`, `wait 2`, `volume mute` | As written |
-| anything else | Gemini plans the steps and you approve them |
-| `see <task>` | Screen mode: Gemini looks at the screen and clicks |
-| `help`, `exit` | Help, quit |
+```text
+You> what is taking up space in my Downloads folder?
+You> write a python script that renames my photos by date
+You> see why this error is on my screen
+```
 
-Join instant commands with `and` or `then`.
+These run instantly, without the AI: `open notepad`, `open youtube.com`,
+`search python tutorials`, `type hello in notepad`, `press ctrl+s`,
+`scroll down`, `wait 2`, `volume mute`.
 
 ## Safety
 
-- Stop a task with Ctrl+C in the terminal, or move the mouse into a screen corner.
-- Only the programs in `APPS` (in `bot.py`) can be opened.
-- Screen mode sends screenshots to Google. Close anything private first.
-- Screen mode asks once, then acts on its own. Watch it while it runs.
+- Before the AI first acts, it asks once for full PC access for this session.
+  Approval covers commands, files, apps, mouse/keyboard, and sending file
+  contents or screenshots to Google. Declining cancels that task.
+- Access remains approved until you exit. `--yes` grants it at startup without
+  prompting; only use this if you intend to authorize all of those actions.
+- Stop a task with Ctrl+C, or move the mouse into a screen corner.
+- Your requests, command results, accessed file contents and screenshots go to
+  Google.
 
 ## Settings
 

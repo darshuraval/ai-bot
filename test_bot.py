@@ -39,20 +39,62 @@ class SafetyTests(unittest.TestCase):
             with self.assertRaises(bot.BotError, msg=step):
                 bot.check_step(step)
 
+
+class AgentTests(unittest.TestCase):
+    def setUp(self):
+        bot.history.clear()
+        bot.access_granted = False
+
+    @patch("bot.powershell", return_value="exit code 0\nhello")
+    def test_result_goes_back_to_the_model(self, powershell):
+        replies = [{"action": "run", "command": "echo hello"},
+                   {"action": "reply", "text": "It said hello."}]
+        with patch("bot.ask", side_effect=replies) as ask, \
+                patch("builtins.input", return_value="y"):
+            bot.handle("what does echo say?")
+        self.assertIn("hello", ask.call_args.args[0][0])
+        powershell.assert_called_once_with("echo hello")
+
+    @patch("bot.powershell")
+    def test_yes_grants_access_without_asking(self, powershell):
+        replies = [{"action": "run", "command": "echo x"},
+                   {"action": "reply", "text": "ok"}]
+        with patch("bot.ask", side_effect=replies), \
+                patch("builtins.input") as ask_user:
+            bot.handle("clean up", auto_yes=True)
+        ask_user.assert_not_called()
+        powershell.assert_called_once_with("echo x")
+
+    @patch("bot.powershell", return_value="exit code 0")
+    def test_access_is_approved_once_for_the_session(self, powershell):
+        replies = [{"action": "run", "command": "echo one"},
+                   {"action": "reply", "text": "first done"},
+                   {"action": "run", "command": "echo two"},
+                   {"action": "reply", "text": "ok"}]
+        with patch("bot.ask", side_effect=replies), \
+                patch("builtins.input", return_value="y") as ask_user:
+            bot.handle("first task")
+            bot.handle("second task")
+        ask_user.assert_called_once()
+        self.assertEqual(powershell.call_count, 2)
+
     @patch("bot.run_step")
-    def test_one_bad_step_runs_nothing(self, run_step):
-        plan = {"steps": [{"action": "open_app", "name": "notepad"},
-                          {"action": "open_app", "name": "evil"}]}
-        with patch("bot.ask", return_value=plan), self.assertRaises(bot.BotError):
-            bot.handle("do something clever", auto_yes=True)
+    def test_control_needs_approval(self, run_step):
+        replies = [{"action": "open_app", "name": "notepad"},
+                   {"action": "reply", "text": "ok"}]
+        with patch("bot.ask", side_effect=replies), \
+                patch("builtins.input", return_value=""):
+            bot.handle("get me somewhere to jot notes")
         run_step.assert_not_called()
 
     @patch("bot.run_step")
-    def test_ai_plan_needs_approval(self, run_step):
-        plan = {"steps": [{"action": "open_app", "name": "notepad"}]}
-        with patch("bot.ask", return_value=plan), patch("builtins.input", return_value=""):
-            bot.handle("do something clever")
+    def test_refused_step_is_reported_not_run(self, run_step):
+        replies = [{"action": "open_app", "name": "evil"},
+                   {"action": "reply", "text": "I can't open that."}]
+        with patch("bot.ask", side_effect=replies):
+            bot.handle("open the thing", auto_yes=True)
         run_step.assert_not_called()
+        self.assertIn("not allowed", "\n".join(bot.history))
 
 
 class ModelTests(unittest.TestCase):
