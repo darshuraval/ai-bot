@@ -64,6 +64,19 @@ class SafetyTests(unittest.TestCase):
                 bot.check_step(step)
 
 
+class FileActionTests(unittest.TestCase):
+    def test_write_file_returns_the_absolute_saved_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "dsa_topics.txt")
+            output = StringIO()
+            with redirect_stdout(output):
+                result = bot.file_action({
+                    "action": "write_file", "path": path, "content": "Arrays"})
+            self.assertEqual(result, f"File written: {os.path.abspath(path)}")
+            with open(path, encoding="utf-8") as file:
+                self.assertEqual(file.read(), "Arrays")
+
+
 class AgentTests(unittest.TestCase):
     def setUp(self):
         bot.history.clear()
@@ -145,6 +158,35 @@ class ModelTests(unittest.TestCase):
             self.assertEqual(bot.ask(["hi"], "system"), {"steps": []})
             self.assertEqual(rejected, {bot.MODELS[0]})
         self.assertEqual(call.call_count, 2)
+
+    def test_retries_temporary_provider_errors_with_bounded_backoff(self):
+        temporary_error = bot.provider_api.ProviderError(
+            "service temporarily unavailable", 503)
+        reply = type("Reply", (), {"text": '{"action":"reply","text":"ok"}'})()
+        output = StringIO()
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                patch("bot.call_model",
+                      side_effect=[temporary_error, temporary_error, reply]) as call, \
+                patch("bot.time.sleep") as sleep, redirect_stdout(output):
+            self.assertEqual(
+                bot.ask(["hello"], "system"),
+                {"action": "reply", "text": "ok"})
+        self.assertEqual(call.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        sleep.assert_any_call(1)
+        sleep.assert_any_call(2)
+        self.assertIn("retrying in 1s", output.getvalue())
+
+    def test_reports_transient_provider_error_after_retries(self):
+        temporary_error = bot.provider_api.ProviderError(
+            "service temporarily unavailable", 503)
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                patch("bot.call_model", side_effect=temporary_error) as call, \
+                patch("bot.time.sleep"):
+            with self.assertRaisesRegex(
+                    bot.BotError, "temporarily unavailable \\(HTTP 503\\) after 2 retries"):
+                bot.ask(["hello"], "system")
+        self.assertEqual(call.call_count, 3)
 
     def test_model_call_records_reported_tokens_locally(self):
         response = {

@@ -3,9 +3,10 @@ import contextlib
 import io
 import os
 import queue
+import re
 import threading
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 
 import bot
 import provider_api
@@ -48,13 +49,28 @@ def format_assistant_output(output):
     return "\n".join(visible).strip()
 
 
+def conversation_text(messages):
+    parts = []
+    for message in messages:
+        content = (message["content"] if message["role"] == "user"
+                   else format_assistant_output(message["content"]))
+        if content:
+            speaker = "You" if message["role"] == "user" else "Assistant"
+            parts.append(f"{speaker}:\n{content}")
+    return "\n\n".join(parts)
+
+
 class DesktopApp:
     def __init__(self, root, store=None):
         self.root = root
         self.events = queue.Queue()
         self.busy = False
+        self.last_failed_request = None
         self.access_approved = bot.access_granted
         self.placeholder = "Ask anything, or describe what you need..."
+        self.chat_title = "What can I help you do?"
+        self.copy_action_counter = 0
+        self.copy_action_tags = []
         self.compact_layout = None
         self.active_view = "chat"
         self.settings_panel = None
@@ -75,6 +91,8 @@ class DesktopApp:
         root.configure(bg=BG)
         root.protocol("WM_DELETE_WINDOW", self._close)
         root.bind("<Control-l>", self._focus_input)
+        root.bind("<Control-Shift-c>", self._copy_conversation)
+        root.bind("<Control-Shift-s>", self._export_conversation)
         root.bind("<Configure>", self._on_root_resize)
 
         bot.confirmation_handler = self._confirm_from_worker
@@ -163,10 +181,10 @@ class DesktopApp:
         self.title_label = tk.Label(
             self.title_block, text="What can I help you do?", bg=BG, fg=TEXT,
             font=(DISPLAY_FONT, 23, "bold"))
+        self.title_label.pack(anchor="w", pady=(3, 0))
         self.notice_label = tk.Label(
             self.title_block, text="", bg=BG, fg=MUTED,
             font=(FONT, 9), anchor="w", justify="left")
-        self.notice_label.pack(anchor="w", pady=(3, 0))
         self.title_block.pack(side="left")
         self.state_label = tk.Label(
             self.header, text="●  Ready", bg=BG, fg=GREEN,
@@ -178,25 +196,35 @@ class DesktopApp:
         self.chat_view = tk.Frame(self.view_host, bg=BG)
         self.chat_view.pack(fill="both", expand=True)
 
+        self.chat_tools = tk.Frame(self.chat_view, bg=BG)
+        self.chat_tools.pack(
+            side="top", fill="x", padx=26, pady=(0, 4))
+        self.retry_button = self._button(
+            self.chat_tools, "Retry", self._retry_last_request,
+            bg=SELECTED, fg=ACCENT, hover=PANEL_LIGHT, bold=True)
+        self.more_button = self._button(
+            self.chat_tools, "More  ···", self._show_chat_tools_menu,
+            bg=PANEL, fg=TEXT, hover=PANEL_LIGHT)
+        self.more_button.pack(side="right", ipady=2)
+
         self.transcript_frame = tk.Frame(
-            self.chat_view, bg=PANEL, highlightthickness=1,
-            highlightbackground=BORDER)
+            self.chat_view, bg=BG, highlightthickness=0)
         self.transcript = tk.Text(
-            self.transcript_frame, bg=PANEL, fg=TEXT, insertbackground=TEXT,
-            selectbackground=ACCENT, relief="flat", borderwidth=0,
-            wrap="word", padx=23, pady=19, font=(FONT, 10),
-            state="disabled", spacing1=2, spacing3=3)
+            self.transcript_frame, bg=BG, fg=TEXT, insertbackground=TEXT,
+            selectbackground=ACCENT, selectforeground=WHITE,
+            relief="flat", borderwidth=0, wrap="word", padx=36, pady=12,
+            font=(FONT, 11), state="disabled", spacing1=3, spacing3=5)
         self.transcript_scrollbar = tk.Scrollbar(
             self.transcript_frame, command=self.transcript.yview,
-            bg=PANEL, troughcolor=PANEL, activebackground=PANEL_LIGHT,
+            bg=BG, troughcolor=BG, activebackground=PANEL_LIGHT,
             relief="flat", borderwidth=0)
         self.transcript.configure(yscrollcommand=self._sync_transcript_scrollbar)
         self.transcript.pack(side="left", fill="both", expand=True)
         self.transcript.tag_configure("welcome", foreground=TEXT,
-                                      font=(DISPLAY_FONT, 21, "bold"),
-                                      spacing3=12, justify="center")
+                                      font=(DISPLAY_FONT, 25, "bold"),
+                                      spacing3=14, justify="center")
         self.transcript.tag_configure("welcome_body", foreground=MUTED,
-                                      font=(FONT, 10), justify="center")
+                                      font=(FONT, 11), justify="center")
         for tag in ("welcome_screen", "welcome_search", "welcome_notepad"):
             self.transcript.tag_configure(
                 tag, foreground=ACCENT, font=(FONT, 10, "bold"),
@@ -218,17 +246,42 @@ class DesktopApp:
                 tag, "<Leave>",
                 lambda _event: self.transcript.configure(cursor=""))
         self.transcript.tag_configure("user_label", foreground=ACCENT,
-                                      font=(FONT, 9, "bold"), spacing1=12,
-                                      spacing3=4, justify="right",
-                                      rmargin=15)
-        self.transcript.tag_configure("user_body", foreground=TEXT,
-                                      font=(FONT, 10), lmargin1=1,
-                                      rmargin=15, spacing3=5, justify="right")
+                                      font=(FONT, 9, "bold"), spacing1=20,
+                                      spacing3=6, justify="right", rmargin=18)
+        self.transcript.tag_configure(
+            "user_body", foreground=TEXT, background=SELECTED,
+            font=(FONT, 11), lmargin1=100, lmargin2=100, rmargin=18,
+            borderwidth=7, relief="flat", spacing1=4, spacing3=8,
+            justify="right")
         self.transcript.tag_configure("assistant_label", foreground=ACCENT,
-                                      font=(FONT, 9, "bold"), spacing1=13,
-                                      spacing3=4)
+                                      font=(FONT, 9, "bold"), spacing1=18,
+                                      spacing3=6)
         self.transcript.tag_configure("assistant_body", foreground=TEXT,
-                                      font=(FONT, 10), lmargin1=1, spacing3=10)
+                                      font=(FONT, 11), lmargin1=1, spacing3=7)
+        self.transcript.tag_configure(
+            "answer_heading", foreground=TEXT,
+            font=(DISPLAY_FONT, 17, "bold"), spacing1=12, spacing3=5)
+        self.transcript.tag_configure(
+            "answer_subheading", foreground=TEXT,
+            font=(FONT, 12, "bold"), spacing1=9, spacing3=4)
+        self.transcript.tag_configure(
+            "answer_list", foreground=TEXT, font=(FONT, 11),
+            lmargin1=22, lmargin2=38, spacing3=4)
+        self.transcript.tag_configure(
+            "answer_quote", foreground=MUTED, font=(FONT, 11, "italic"),
+            lmargin1=22, lmargin2=22, spacing1=3, spacing3=5)
+        self.transcript.tag_configure(
+            "answer_code", foreground=TEXT, background=PANEL_LIGHT,
+            font=("Consolas", 10), lmargin1=14, lmargin2=14,
+            rmargin=14, borderwidth=6, relief="flat",
+            spacing1=5, spacing3=5)
+        self.transcript.tag_configure(
+            "inline_bold", foreground=TEXT, font=(FONT, 11, "bold"))
+        self.transcript.tag_configure(
+            "inline_italic", foreground=TEXT, font=(FONT, 11, "italic"))
+        self.transcript.tag_configure(
+            "inline_code", foreground=TEXT, background=PANEL_LIGHT,
+            font=("Consolas", 10))
 
         self.composer = tk.Frame(self.chat_view, bg=BG)
         self.composer.pack(side="bottom", fill="x", padx=26, pady=(0, 22))
@@ -253,7 +306,8 @@ class DesktopApp:
         self.prompt.pack(side="left", fill="both", expand=True, padx=(2, 10))
         tk.Label(
             self.composer,
-            text="Enter to send  ·  Shift+Enter for a new line  ·  Ctrl+L to focus",
+            text="Enter to send  ·  Shift+Enter new line  ·  Ctrl+L focus"
+                 "  ·  Ctrl+Shift+C copy chat",
             bg=BG, fg=MUTED, font=(FONT, 8)).pack(anchor="w", pady=(8, 0))
         self.transcript_frame.pack(
             side="top", fill="both", expand=True, padx=26, pady=(0, 16))
@@ -275,9 +329,15 @@ class DesktopApp:
             self.menu_button.pack(side="left", before=self.title_block,
                                   padx=(0, 12), pady=4)
             self.header.pack_configure(padx=16, pady=(13, 10))
+            self.chat_tools.pack_configure(padx=12, pady=(0, 7))
             self.transcript_frame.pack_configure(padx=12, pady=(0, 10))
             self.composer.pack_configure(padx=12, pady=(0, 12))
             self.title_label.configure(font=(DISPLAY_FONT, 18, "bold"))
+            self.transcript.configure(padx=16, pady=8)
+            self.transcript.tag_configure("user_body", font=(FONT, 10),
+                                          lmargin1=48, lmargin2=48)
+            self.transcript.tag_configure("assistant_body", font=(FONT, 10))
+            self.transcript.tag_configure("answer_list", font=(FONT, 10))
             self.transcript.tag_configure("welcome", font=(DISPLAY_FONT, 17, "bold"))
             self.transcript.tag_configure("welcome_body", font=(FONT, 9))
         else:
@@ -287,11 +347,128 @@ class DesktopApp:
             self.root.columnconfigure(1, weight=1, minsize=0)
             self.menu_button.pack_forget()
             self.header.pack_configure(padx=30, pady=(25, 16))
+            self.chat_tools.pack_configure(padx=26, pady=(0, 8))
             self.transcript_frame.pack_configure(padx=26, pady=(0, 16))
             self.composer.pack_configure(padx=26, pady=(0, 22))
             self.title_label.configure(font=(DISPLAY_FONT, 23, "bold"))
+            self.transcript.configure(padx=36, pady=12)
+            self.transcript.tag_configure("user_body", font=(FONT, 11),
+                                          lmargin1=100, lmargin2=100)
+            self.transcript.tag_configure("assistant_body", font=(FONT, 11))
+            self.transcript.tag_configure("answer_list", font=(FONT, 11))
             self.transcript.tag_configure("welcome", font=(DISPLAY_FONT, 20, "bold"))
             self.transcript.tag_configure("welcome_body", font=(FONT, 10))
+
+    def _current_messages(self):
+        try:
+            return self.store.get_messages(self.current_conversation_id)
+        except DataStoreError as exc:
+            self._set_view_status(str(exc), error=True)
+            return None
+
+    def _copy_text(self, text, success_message):
+        if not text:
+            self._set_view_status("There is nothing to copy yet.")
+            return "break"
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+        except tk.TclError as exc:
+            self._set_view_status(f"Could not copy to clipboard: {exc}", error=True)
+            return "break"
+        self._set_view_status(success_message)
+        return "break"
+
+    def _copy_latest_answer(self, _event=None):
+        messages = self._current_messages()
+        if messages is None:
+            return "break"
+        for message in reversed(messages):
+            if message["role"] == "assistant":
+                answer = format_assistant_output(message["content"])
+                if answer:
+                    return self._copy_text(answer, "Latest answer copied.")
+        self._set_view_status("There is no assistant answer to copy yet.")
+        return "break"
+
+    def _clear_retry(self):
+        self.last_failed_request = None
+        self.retry_button.configure(state="disabled")
+        self.retry_button.pack_forget()
+
+    def _copy_conversation(self, _event=None):
+        messages = self._current_messages()
+        if messages is None:
+            return "break"
+        return self._copy_text(
+            conversation_text(messages), "Conversation copied.")
+
+    def _export_conversation(self, _event=None):
+        messages = self._current_messages()
+        if messages is None:
+            return "break"
+        text = conversation_text(messages)
+        if not text:
+            self._set_view_status("There is no conversation to export.")
+            return "break"
+        path = filedialog.asksaveasfilename(
+            parent=self.root, title="Export conversation",
+            defaultextension=".txt",
+            filetypes=(("Text files", "*.txt"), ("All files", "*")),
+            initialfile="conversation.txt")
+        if not path:
+            return "break"
+        try:
+            with open(path, "w", encoding="utf-8", newline="\n") as file:
+                file.write(text + "\n")
+        except OSError as exc:
+            self._set_view_status(f"Could not export conversation: {exc}",
+                                  error=True)
+            return "break"
+        self._set_view_status(f"Conversation exported to {path}")
+        return "break"
+
+    def _open_working_folder(self, _event=None):
+        path = os.getcwd()
+        try:
+            os.startfile(path)
+        except OSError as exc:
+            self._set_view_status(f"Could not open working folder: {exc}",
+                                  error=True)
+            return "break"
+        self._set_view_status(f"Opened working folder: {path}")
+        return "break"
+
+    def _show_chat_tools_menu(self):
+        menu = tk.Menu(
+            self.root, tearoff=False, bg=PANEL, fg=TEXT,
+            activebackground=SELECTED, activeforeground=TEXT,
+            borderwidth=0, font=(FONT, 10))
+        menu.add_command(
+            label="Copy latest answer", command=self._copy_latest_answer)
+        menu.add_command(
+            label="Copy full conversation", command=self._copy_conversation)
+        menu.add_command(
+            label="Export conversation…", command=self._export_conversation)
+        menu.add_separator()
+        menu.add_command(
+            label="Open working folder", command=self._open_working_folder)
+        self.chat_tools_menu = menu
+        menu.update_idletasks()
+        menu_width = max(menu.winfo_reqwidth(), 180)
+        menu_height = menu.winfo_reqheight()
+        screen_width = self.root.winfo_screenwidth()
+        screen_height = self.root.winfo_screenheight()
+        button_x = self.more_button.winfo_rootx()
+        button_y = self.more_button.winfo_rooty()
+        button_width = self.more_button.winfo_width()
+        button_height = self.more_button.winfo_height()
+        x = min(max(0, button_x + button_width - menu_width),
+                max(0, screen_width - menu_width))
+        y = button_y + button_height
+        if y + menu_height > screen_height:
+            y = max(0, button_y - menu_height)
+        menu.tk_popup(x, y)
 
     def _show_mobile_menu(self):
         menu = tk.Menu(
@@ -344,6 +521,14 @@ class DesktopApp:
         self.transcript.see("end")
         self.transcript.configure(state="disabled")
 
+    def _clear_transcript(self):
+        self.transcript.configure(state="normal")
+        for tag in self.copy_action_tags:
+            self.transcript.tag_delete(tag)
+        self.copy_action_tags.clear()
+        self.transcript.delete("1.0", "end")
+        self.transcript.configure(state="disabled")
+
     def _sync_transcript_scrollbar(self, first, last):
         self.transcript_scrollbar.set(first, last)
         if float(first) <= 0 and float(last) >= 1:
@@ -368,11 +553,104 @@ class DesktopApp:
             "welcome_body")
 
     def _append_user(self, text):
-        self._insert("YOU\n", "user_label")
+        self._insert("You\n", "user_label")
         self._insert(text.strip() + "\n", "user_body")
 
     def _append_assistant_label(self):
-        self._insert("ASSISTANT\n", "assistant_label")
+        self._insert("Assistant\n", "assistant_label")
+
+    def _append_markdown(self, content):
+        in_code = False
+        for line in content.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("```"):
+                in_code = not in_code
+                continue
+            if in_code:
+                self._insert(line + "\n", "answer_code")
+                continue
+            heading = re.match(r"^(#{1,3})\s+(.+)$", line)
+            if heading:
+                tag = ("answer_heading" if len(heading.group(1)) == 1
+                       else "answer_subheading")
+                self._insert(heading.group(2) + "\n", tag)
+                continue
+            bullet = re.match(r"^\s*[-*+]\s+(.+)$", line)
+            numbered = re.match(r"^(\s*)(\d+[.)])\s+(.+)$", line)
+            quote = re.match(r"^\s*>\s?(.*)$", line)
+            if bullet:
+                self._insert("•  ", "answer_list")
+                self._append_inline_markdown(bullet.group(1), "answer_list")
+            elif numbered:
+                self._insert(f"{numbered.group(1)}{numbered.group(2)}  ",
+                             "answer_list")
+                self._append_inline_markdown(numbered.group(3), "answer_list")
+            elif quote:
+                self._append_inline_markdown(quote.group(1), "answer_quote")
+            else:
+                self._append_inline_markdown(line, "assistant_body")
+            self._insert("\n", "assistant_body")
+        if in_code:
+            self._insert("\n", "answer_code")
+
+    def _append_inline_markdown(self, text, base_tag):
+        pattern = re.compile(
+            r"\*\*(.+?)\*\*|__(.+?)__|`(.+?)`|\*(.+?)\*|_(.+?)_")
+        cursor = 0
+        for match in pattern.finditer(text):
+            self._insert(text[cursor:match.start()], base_tag)
+            if match.group(3) is not None:
+                self._insert(match.group(3), "inline_code")
+            else:
+                emphasis = next(value for value in match.groups()
+                                if value is not None)
+                tag = ("inline_bold" if match.group(1) or match.group(2)
+                       else "inline_italic")
+                self._insert(emphasis, tag)
+            cursor = match.end()
+        self._insert(text[cursor:], base_tag)
+
+    def _append_assistant_response(self, content):
+        content = format_assistant_output(content)
+        if not content:
+            return
+        self._append_assistant_label()
+        self._append_markdown(content)
+        self._insert("\n", "assistant_body")
+        self.copy_action_counter += 1
+        tag = f"copy_answer_{self.copy_action_counter}"
+        self.copy_action_tags.append(tag)
+        self.transcript.tag_configure(
+            tag, foreground=ACCENT, font=(FONT, 9, "bold"), underline=True)
+        self.transcript.tag_bind(
+            tag, "<Button-1>",
+            lambda _event, answer=content: self._copy_text(
+                answer, "Answer copied."))
+        self.transcript.tag_bind(
+            tag, "<Enter>",
+            lambda _event: self.transcript.configure(cursor="hand2"))
+        self.transcript.tag_bind(
+            tag, "<Leave>",
+            lambda _event: self.transcript.configure(cursor=""))
+        self._insert("Copy answer\n", tag)
+
+    def _set_chat_title(self, messages):
+        first_user = next(
+            (message["content"] for message in messages
+             if message["role"] == "user"), "")
+        title = " ".join(first_user.split())
+        if len(title) > 56:
+            title = title[:53].rstrip() + "…"
+        self.chat_title = title or "What can I help you do?"
+        if self.active_view == "chat":
+            self.title_label.configure(text=self.chat_title)
+
+    def _set_header_notice(self, text, error=False):
+        self.notice_label.configure(text=text, fg=RED if error else MUTED)
+        if text and not self.notice_label.winfo_manager():
+            self.notice_label.pack(anchor="w", pady=(5, 0))
+        elif not text:
+            self.notice_label.pack_forget()
 
     def _focus_input(self, _event=None):
         self.prompt.focus_set()
@@ -425,26 +703,45 @@ class DesktopApp:
             self._insert(f"Could not save your message locally: {exc}\n",
                          "assistant_body")
             return
+        if self.chat_title == "What can I help you do?":
+            self._set_chat_title([{"role": "user", "content": text}])
         self.prompt.delete("1.0", "end")
         self._restore_placeholder()
         self._append_user(text)
-        self._append_assistant_label()
+        self._clear_retry()
+        self._set_view_status("")
         self.busy = True
         self.send_button.configure(state="disabled", text="Working...")
         self.state_label.configure(text="●  Working", fg=WARNING)
         threading.Thread(target=self._run_request, args=(text,), daemon=True).start()
 
+    def _retry_last_request(self):
+        if self.busy or not self.last_failed_request:
+            return "break"
+        request = self.last_failed_request
+        self._clear_retry()
+        self._set_view_status("Retrying your last request…")
+        self.busy = True
+        self.send_button.configure(state="disabled", text="Working...")
+        self.state_label.configure(text="●  Retrying", fg=WARNING)
+        threading.Thread(
+            target=self._run_request, args=(request,), daemon=True).start()
+        return "break"
+
     def _run_request(self, text):
         output = io.StringIO()
+        retry_available = False
         try:
             with contextlib.redirect_stdout(output):
                 bot.handle(text)
                 self._maybe_auto_summarize()
         except bot.BotError as exc:
+            retry_available = True
             output.write(f"Error: {exc}\n")
         except bot.pyautogui.FailSafeException:
             output.write("Stopped: mouse moved to a screen corner.\n")
         except Exception as exc:
+            retry_available = True
             output.write(f"Error: {type(exc).__name__}: {exc}\n")
         finally:
             response = format_assistant_output(output.getvalue())
@@ -455,6 +752,9 @@ class DesktopApp:
                 except DataStoreError as exc:
                     response += f"\n\nCould not save assistant response locally: {exc}"
                 self.events.put(("output", response + "\n"))
+            self.events.put((
+                "retry_available",
+                text if retry_available else None))
             self.events.put(("done", None))
 
     def _confirm_from_worker(self, question):
@@ -537,18 +837,29 @@ class DesktopApp:
             while True:
                 kind, payload = self.events.get_nowait()
                 if kind == "output":
-                    self._insert(payload, "assistant_body")
+                    self._append_assistant_response(payload)
                 elif kind == "confirm":
                     payload["answer"] = self._show_confirmation(payload["question"])
                     payload["ready"].set()
                     if payload["answer"]:
                         self.access_approved = True
                         self._set_access_status()
+                elif kind == "retry_available":
+                    self.last_failed_request = payload
+                    if payload:
+                        self.retry_button.configure(state="normal")
+                        if not self.retry_button.winfo_manager():
+                            self.retry_button.pack(
+                                side="right", padx=(0, 7), ipady=2)
+                        self._set_view_status(
+                            "The request failed. Select Retry to try again.",
+                            error=True)
+                    else:
+                        self.retry_button.pack_forget()
                 elif kind == "done":
                     self.busy = False
                     self.send_button.configure(state="normal", text="Send")
                     self.state_label.configure(text="●  Ready", fg=GREEN)
-                    self._insert("\n", "assistant_body")
         except queue.Empty:
             pass
         self.poll_after_id = self.root.after(40, self._poll_events)
@@ -594,9 +905,10 @@ class DesktopApp:
         except DataStoreError as exc:
             self._set_view_status(str(exc), error=True)
             return
-        self.transcript.configure(state="normal")
-        self.transcript.delete("1.0", "end")
-        self.transcript.configure(state="disabled")
+        self._clear_retry()
+        self._clear_transcript()
+        self._set_chat_title([])
+        self._set_view_status("")
         self._welcome()
         self._show_chat_view()
 
@@ -605,9 +917,8 @@ class DesktopApp:
         self._render_messages(messages)
 
     def _render_messages(self, messages):
-        self.transcript.configure(state="normal")
-        self.transcript.delete("1.0", "end")
-        self.transcript.configure(state="disabled")
+        self._clear_transcript()
+        self._set_chat_title(messages)
         if not messages:
             self._welcome()
             return
@@ -618,8 +929,7 @@ class DesktopApp:
                 content = format_assistant_output(message["content"])
                 if not content:
                     continue
-                self._append_assistant_label()
-                self._insert(content + "\n", "assistant_body")
+                self._append_assistant_response(content)
         self.transcript.see("end")
 
     def _open_history(self):
@@ -665,16 +975,13 @@ class DesktopApp:
         }[view]
         target.pack(fill="both", expand=True)
         titles = {
-            "chat": "What can I help you do?",
+            "chat": self.chat_title,
             "history": "Your conversations",
             "settings": "Make it yours",
         }
         self.title_label.configure(text=titles[view])
-        if view == "chat":
-            self.title_label.pack_forget()
-        elif not self.title_label.winfo_manager():
-            self.title_label.pack(
-                anchor="w", before=self.notice_label, pady=(4, 0))
+        if view != "chat":
+            self._set_header_notice("")
         for name, button in self.nav_buttons.items():
             selected = view == name
             button._base_bg = SELECTED if selected else SIDEBAR
@@ -688,7 +995,7 @@ class DesktopApp:
         elif self.history_view is not None and self.active_view == "history":
             self.history_status.configure(text=text, fg=RED if error else MUTED)
         else:
-            self.notice_label.configure(text=text, fg=RED if error else MUTED)
+            self._set_header_notice(text, error=error)
 
     def _build_history_view(self):
         view = tk.Frame(self.view_host, bg=BG)
@@ -800,6 +1107,7 @@ class DesktopApp:
             messages = self.store.get_messages(conversation_id)
             bot.configure_persistence(self.store, conversation_id, context)
             self.current_conversation_id = conversation_id
+            self._clear_retry()
             self._render_messages(messages)
             self._show_chat_view()
         except DataStoreError as exc:
@@ -874,7 +1182,6 @@ class DesktopApp:
             self._set_view_status(
                 "There is no conversation context to summarize yet.")
             return
-        self._append_assistant_label()
         self.busy = True
         self.send_button.configure(state="disabled", text="Working...")
         self.state_label.configure(text="●  Summarizing", fg=WARNING)
@@ -883,27 +1190,27 @@ class DesktopApp:
             args=(source, through_id), daemon=True).start()
 
     def _run_manual_summary(self, source, through_id):
-        output = io.StringIO()
-        writer = QueueWriter(self.events, output)
+        response = ""
         try:
-            with contextlib.redirect_stdout(writer):
-                summary = bot.summarize_context(source)
-                self.store.save_summary(
-                    self.current_conversation_id, summary, through_id)
-                bot.configure_persistence(
-                    self.store, self.current_conversation_id,
-                    self.store.get_context(self.current_conversation_id))
-                print("Conversation memory summary saved.", flush=True)
+            summary = bot.summarize_context(source)
+            self.store.save_summary(
+                self.current_conversation_id, summary, through_id)
+            bot.configure_persistence(
+                self.store, self.current_conversation_id,
+                self.store.get_context(self.current_conversation_id))
+            response = "Conversation memory summary saved."
+        except (bot.BotError, DataStoreError) as exc:
+            response = f"Could not summarize conversation: {exc}"
         except Exception as exc:
-            writer.write(f"Could not summarize conversation: {exc}\n")
+            response = f"Error: {type(exc).__name__}: {exc}"
         finally:
-            response = output.getvalue().strip()
             if response:
                 try:
                     self.store.add_message(
                         self.current_conversation_id, "assistant", response)
                 except DataStoreError as exc:
-                    writer.write(f"\nCould not save summary message: {exc}\n")
+                    response += f"\nCould not save summary message: {exc}"
+                self.events.put(("output", response + "\n"))
             self.events.put(("done", None))
 
     def _close(self):

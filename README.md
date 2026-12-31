@@ -40,6 +40,12 @@ manual summaries, automatic summaries, or both; the automatic trigger and
 estimated context budget are configurable. Settings and history stay in the
 main window; deleting a chat or saved key uses an inline confirmation.
 
+Each assistant answer has a **Copy answer** action. The chat's **More** menu can
+copy the latest answer or full conversation, export a text file, and open the
+working folder where relative file paths resolve. **Retry** appears after a
+failed request. Temporary provider errors are retried automatically. Keyboard
+shortcut **Ctrl+Shift+C** copies the chat.
+
 **Settings > Usage** shows locally recorded daily (UTC) and weekly requests and
 provider-reported token counts by model. Daily and weekly request warning caps
 are configurable per provider/model. Requests continue after a cap and display
