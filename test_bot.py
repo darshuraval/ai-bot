@@ -29,6 +29,13 @@ class ParseTests(unittest.TestCase):
 
 
 class SafetyTests(unittest.TestCase):
+    def test_confirmation_handler_can_replace_terminal_prompt(self):
+        with patch.object(bot, "confirmation_handler", return_value=True) as handler, \
+                patch("builtins.input") as ask_user:
+            self.assertTrue(bot.confirm("Allow access?"))
+        handler.assert_called_once_with("Allow access?")
+        ask_user.assert_not_called()
+
     def test_rejects_unsafe_steps(self):
         for step in ({"action": "open_app", "name": "notepad & del x"},
                      {"action": "url", "url": "file:///C:/Windows/System32/cmd.exe"},

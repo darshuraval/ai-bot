@@ -340,7 +340,12 @@ def remember(line):
     del history[:-60]
 
 
+confirmation_handler = None
+
+
 def confirm(question):
+    if confirmation_handler is not None:
+        return confirmation_handler(question)
     return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
 
 

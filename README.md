@@ -23,14 +23,18 @@ setx GEMINI_API_KEY "your-key-here"
 ## Run
 
 ```powershell
-venv\Scripts\python bot.py
+venv\Scripts\python desktop_app.py
 ```
+
+This opens the native Windows interface. The original terminal interface is
+still available with `venv\Scripts\python bot.py`.
 
 ## Using it
 
-Ask in plain words. It can answer questions, run PowerShell, read and write
-files, open apps and use the screen. It works step by step, sees each result,
-and remembers the conversation until you type `new` or quit.
+Ask in plain words using the message box. It can answer questions, run
+PowerShell, read and write files, open apps and use the screen. It works step
+by step, shows its activity, and remembers the conversation until you start a
+new one or exit.
 
 ```text
 You> what is taking up space in my Downloads folder?
