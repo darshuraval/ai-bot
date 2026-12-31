@@ -23,7 +23,7 @@ pyautogui.FAILSAFE = True   # move mouse to a corner to stop
 pyautogui.PAUSE = 0.05
 
 # Tried in order. Override with: $env:GEMINI_MODELS = "model-a,model-b"
-DEFAULT_MODELS = ("gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite,"
+DEFAULT_MODELS = ("gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.5-flash,"
                   "gemini-3.8-flash,gemini-3.7-flash")
 MODELS = [m.strip() for m in os.getenv("GEMINI_MODELS", DEFAULT_MODELS).split(",")
           if m.strip()]
@@ -84,7 +84,7 @@ exit to quit. Ctrl+C stops the current task."""
 
 # ---------- talking to Gemini ----------
 _client = None
-use_thinking_off = True     # "thinking" off is faster; dropped if a model rejects it
+rejects_thinking_off = set()   # "thinking" off is faster, but some models refuse it
 
 
 class BotError(Exception):
@@ -100,9 +100,9 @@ def get_client():
     return _client
 
 
-def make_config(system):
+def make_config(model, system):
     kw = dict(system_instruction=system, response_mime_type="application/json")
-    if use_thinking_off:
+    if model not in rejects_thinking_off:
         kw["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
     return types.GenerateContentConfig(**kw)
 
@@ -115,7 +115,7 @@ def call_model(model, contents, system):
     def work():
         try:
             result["reply"] = client.models.generate_content(
-                model=model, contents=contents, config=make_config(system))
+                model=model, contents=contents, config=make_config(model, system))
         except Exception as e:
             result["error"] = e
 
@@ -130,7 +130,6 @@ def call_model(model, contents, system):
 
 def ask(contents, system):
     """Return the model's reply as a dict, trying each model in turn."""
-    global use_thinking_off
     for attempt in range(2):
         for model in MODELS:
             print(f"  AI: {model} ...", flush=True)
@@ -139,9 +138,10 @@ def ask(contents, system):
                 try:
                     reply = call_model(model, contents, system)
                 except errors.APIError as e:
-                    if not (use_thinking_off and "thinking" in str(e).lower()):
+                    # The refusal is often a bare "400 INVALID_ARGUMENT".
+                    if e.code != 400 or model in rejects_thinking_off:
                         raise
-                    use_thinking_off = False
+                    rejects_thinking_off.add(model)
                     reply = call_model(model, contents, system)
                 data = json.loads(reply.text)
                 if not isinstance(data, dict):

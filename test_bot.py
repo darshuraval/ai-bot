@@ -55,5 +55,16 @@ class SafetyTests(unittest.TestCase):
         run_step.assert_not_called()
 
 
+class ModelTests(unittest.TestCase):
+    def test_retries_without_thinking_setting_on_400(self):
+        refusal = bot.errors.APIError(400, {"error": {"message": "invalid argument"}})
+        reply = type("Reply", (), {"text": '{"steps": []}'})()
+        with patch("bot.call_model", side_effect=[refusal, reply]) as call, \
+                patch("bot.rejects_thinking_off", set()) as rejected:
+            self.assertEqual(bot.ask(["hi"], "system"), {"steps": []})
+            self.assertEqual(rejected, {bot.MODELS[0]})
+        self.assertEqual(call.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
