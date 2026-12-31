@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#10131b">
+    <meta name="description" content="Your private AI assistant, available anywhere.">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/styles.css">
+    <title>AI Workspace</title>
+  </head>
+  <body>
+    <main id="login-screen" class="login-screen" hidden>
+      <form id="login-form" class="login-card">
+        <div class="brand-mark" aria-hidden="true">A</div>
+        <p class="eyebrow">AI WORKSPACE</p>
+        <h1>Your assistant, anywhere.</h1>
+        <p class="login-description">Sign in to continue to your private workspace.</p>
+        <label for="password">Workspace password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="primary-button" type="submit">Sign in</button>
+        <p id="login-error" class="error-message" role="alert"></p>
+      </form>
+    </main>
+
+    <div id="workspace" class="workspace" hidden>
+      <aside id="sidebar" class="sidebar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">A</div>
+          <div><strong>AI WORKSPACE</strong><span>Your assistant</span></div>
+          <button id="close-sidebar" class="icon-button close-sidebar" type="button" aria-label="Close conversations">×</button>
+        </div>
+        <button id="new-chat" class="new-chat-button" type="button"><span aria-hidden="true">＋</span> New conversation</button>
+        <p class="sidebar-heading">YOUR CONVERSATIONS</p>
+        <nav id="conversation-list" class="conversation-list" aria-label="Conversations"></nav>
+        <div class="sidebar-footer">
+          <span id="provider-label"></span>
+          <button id="logout" class="text-button" type="button">Sign out</button>
+        </div>
+      </aside>
+      <button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="Close menu"></button>
+
+      <section class="chat-panel" aria-label="Assistant chat">
+        <header class="topbar">
+          <button id="open-sidebar" class="icon-button menu-button" type="button" aria-label="Open conversations">☰</button>
+          <div class="topbar-title">
+            <span class="eyebrow">AI WORKSPACE</span>
+            <h1 id="conversation-title">What can I help you with?</h1>
+          </div>
+          <span class="ready-indicator"><span></span> Ready</span>
+        </header>
+        <div id="messages" class="messages" aria-live="polite" aria-relevant="additions text">
+          <div id="welcome" class="welcome">
+            <div class="welcome-mark" aria-hidden="true">✳</div>
+            <h2>How can I help?</h2>
+            <p>Ask a question, explore an idea, or get help with a task.</p>
+          </div>
+        </div>
+        <div class="composer-wrap">
+          <form id="message-form" class="composer">
+            <label class="visually-hidden" for="message-input">Message</label>
+            <textarea id="message-input" rows="1" maxlength="8000" placeholder="Message your assistant..." required></textarea>
+            <button id="send-button" class="send-button" type="submit" aria-label="Send message">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-5 16-3-7-8-1Zm8 1 8-9"/></svg>
+            </button>
+          </form>
+          <p class="privacy-note">Web chat only. This version cannot access your computer, files, or screen.</p>
+        </div>
+      </section>
+    </div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

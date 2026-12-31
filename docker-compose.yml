@@ -1,0 +1,13 @@
+services:
+  ai-workspace:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - ai-workspace-data:/data
+    restart: unless-stopped
+
+volumes:
+  ai-workspace-data:

@@ -3,13 +3,23 @@ import ctypes
 import json
 import os
 import sqlite3
+import sys
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parent
+def _application_root():
+    if getattr(sys, "frozen", False):
+        local_app_data = Path(
+            os.environ.get(
+                "LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        return local_app_data / "AIWorkspace"
+    return Path(__file__).resolve().parent
+
+
+ROOT = _application_root()
 DATA_DIR = ROOT / "data"
 
 PROVIDER_DEFAULTS = {
