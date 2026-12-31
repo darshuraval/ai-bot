@@ -39,6 +39,7 @@ class SettingsPanel(tk.Frame):
         self.base_url_var = tk.StringVar()
         self.enabled_var = tk.BooleanVar()
         self.summary_mode_var = tk.StringVar()
+        self.cross_chat_summaries_var = tk.BooleanVar()
         self.threshold_var = tk.IntVar()
         self.context_budget_var = tk.IntVar()
         self.tracking_var = tk.BooleanVar()
@@ -284,9 +285,22 @@ class SettingsPanel(tk.Frame):
             font=("Segoe UI", 8)).grid(
                 row=4, column=0, columnspan=2, sticky="w", pady=(6, 12))
 
+        tk.Checkbutton(
+            frame, text="Include saved summaries from other conversations",
+            variable=self.cross_chat_summaries_var, bg=BG, fg=TEXT,
+            selectcolor=PANEL, activebackground=BG, activeforeground=TEXT,
+            font=("Segoe UI", 9)).grid(
+                row=5, column=0, columnspan=2, sticky="w", pady=(2, 4))
+        tk.Label(
+            frame, text="Only saved summaries are shared with your selected provider; "
+            "full transcripts from other chats are not included.",
+            bg=BG, fg=MUTED, wraplength=540, justify="left",
+            font=("Segoe UI", 9)).grid(
+                row=6, column=0, columnspan=2, sticky="w", pady=(0, 12))
+
         self._button(frame, "Summarize current conversation now",
                      self.on_summarize).grid(
-                         row=6, column=1, sticky="e", pady=4)
+                         row=7, column=1, sticky="e", pady=4)
 
     def _build_usage_tab(self):
         frame = self.usage_tab
@@ -515,6 +529,8 @@ class SettingsPanel(tk.Frame):
             SUMMARY_LABELS.get(memory.get("summary_mode", "both"), "Manual and automatic"))
         self.threshold_var.set(round(memory.get("summary_threshold", 0.7) * 100))
         self.context_budget_var.set(memory.get("context_budget_tokens", 100000))
+        self.cross_chat_summaries_var.set(
+            bool(memory.get("cross_chat_summaries", True)))
 
     def _save_memory(self):
         try:
@@ -527,8 +543,10 @@ class SettingsPanel(tk.Frame):
                 "summary_mode": SUMMARY_VALUES[self.summary_mode_var.get()],
                 "summary_threshold": threshold / 100,
                 "context_budget_tokens": budget,
+                "cross_chat_summaries": self.cross_chat_summaries_var.get(),
             })
             self.store.save_settings(self.settings)
+            self.on_saved()
             self._set_status("Memory settings saved.")
         except (DataStoreError, ValueError, tk.TclError) as exc:
             self._set_status(str(exc), error=True)

@@ -8,10 +8,20 @@ import bot
 from data_store import DataStore
 from desktop_app import (
     DesktopApp, conversation_text, format_assistant_output,
+    normalize_prompt_text,
 )
 
 
 class AssistantOutputTests(unittest.TestCase):
+    def test_prompt_normalization_removes_a_stuck_placeholder_prefix(self):
+        self.assertEqual(
+            normalize_prompt_text(
+                "Ask anything, or describe what you need... write down DSA topics"),
+            "write down DSA topics")
+        self.assertEqual(
+            normalize_prompt_text("Ask anything, or describe what you need..."),
+            "")
+
     def test_hides_internal_action_and_provider_diagnostics(self):
         raw = (
             "  AI: gemini/model ...\n"
@@ -95,6 +105,30 @@ class ManualSummaryTests(unittest.TestCase):
             self.assertEqual(
                 store.get_context(conversation_id),
                 ["Conversation memory summary: User prefers clear steps."])
+
+
+class CrossChatContextTests(unittest.TestCase):
+    def test_context_contains_only_saved_other_chat_summaries_when_enabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = DataStore(directory)
+            older_id = store.new_conversation()
+            store.save_summary(older_id, "Prefers concise answers.", 0)
+            current_id = store.new_conversation()
+            store.add_context_event(current_id, "Current conversation event.")
+            app = DesktopApp.__new__(DesktopApp)
+            app.store = store
+
+            self.assertEqual(
+                app._context_for_conversation(current_id),
+                ["Previous conversation summary: Prefers concise answers.",
+                 "Current conversation event."])
+
+            settings = store.get_settings()
+            settings["memory"]["cross_chat_summaries"] = False
+            store.save_settings(settings)
+            self.assertEqual(
+                app._context_for_conversation(current_id),
+                ["Current conversation event."])
 
 
 if __name__ == "__main__":

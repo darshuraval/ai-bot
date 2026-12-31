@@ -52,6 +52,7 @@ DEFAULT_SETTINGS = {
         "summary_mode": "both",
         "summary_threshold": 0.7,
         "context_budget_tokens": 100000,
+        "cross_chat_summaries": True,
     },
     "usage": {
         "tracking_enabled": True,
@@ -366,6 +367,19 @@ class DataStore:
             lines.append("Conversation memory summary: " + row["summary"])
         lines.extend(event["content"] for event in events)
         return lines
+
+    def get_other_conversation_summaries(self, conversation_id):
+        try:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    "SELECT summary FROM conversations "
+                    "WHERE id != ? AND TRIM(summary) != '' "
+                    "ORDER BY updated_at DESC, created_at DESC, rowid DESC",
+                    (conversation_id,)).fetchall()
+        except sqlite3.Error as exc:
+            raise DataStoreError(
+                f"Could not load previous conversation summaries: {exc}") from exc
+        return [row["summary"] for row in rows]
 
     def get_summary_source(self, conversation_id):
         try:

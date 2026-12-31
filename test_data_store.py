@@ -18,10 +18,12 @@ class DataStoreTests(unittest.TestCase):
         settings = self.store.get_settings()
         settings["active_provider"] = "openai"
         settings["memory"]["summary_threshold"] = 0.8
+        settings["memory"]["cross_chat_summaries"] = False
         self.store.save_settings(settings)
         loaded = DataStore(self.temporary.name).get_settings()
         self.assertEqual(loaded["active_provider"], "openai")
         self.assertEqual(loaded["memory"]["summary_threshold"], 0.8)
+        self.assertFalse(loaded["memory"]["cross_chat_summaries"])
         self.assertFalse(self.store.credentials_path.exists())
 
     def test_conversation_history_and_summary_resume_at_checkpoint(self):
@@ -42,6 +44,19 @@ class DataStoreTests(unittest.TestCase):
             "Remember my preferences.")
         self.assertEqual(
             self.store.list_conversations()[0]["id"], conversation_id)
+
+    def test_other_conversation_summaries_exclude_current_and_unsummarized_chats(self):
+        older_id = self.store.new_conversation()
+        self.store.add_message(older_id, "user", "Raw transcript must not be shared.")
+        self.store.add_context_event(older_id, "Unsummarized event.")
+        self.store.save_summary(older_id, "Likes concise explanations.", 0)
+        current_id = self.store.new_conversation()
+        self.store.save_summary(current_id, "Current chat memory.", 0)
+        self.store.new_conversation()
+
+        self.assertEqual(
+            self.store.get_other_conversation_summaries(current_id),
+            ["Likes concise explanations."])
 
     def test_history_includes_conversations_beyond_first_two_hundred(self):
         for _ in range(201):

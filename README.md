@@ -37,8 +37,11 @@ and save. Custom endpoints should use an OpenAI-compatible `/v1` API.
 
 **Chat history** reopens saved conversations. In **Settings > Memory**, choose
 manual summaries, automatic summaries, or both; the automatic trigger and
-estimated context budget are configurable. Settings and history stay in the
-main window; deleting a chat or saved key uses an inline confirmation.
+estimated context budget are configurable. Saved summaries from other chats
+are included with prompts by default; turn this off in Memory settings to keep
+conversation context separate. Only summaries are shared, never full transcripts.
+Settings and history stay in the main window; deleting a chat or saved key uses
+an inline confirmation.
 
 Each assistant answer has a **Copy answer** action. The chat's **More** menu can
 copy the latest answer or full conversation, export a text file, and open the

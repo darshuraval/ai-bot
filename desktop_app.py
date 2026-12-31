@@ -18,6 +18,8 @@ from ui_theme import (
     WARNING, WHITE,
 )
 
+PROMPT_PLACEHOLDER = "Ask anything, or describe what you need..."
+
 
 def format_assistant_output(output):
     """Keep internal action/provider diagnostics out of the chat transcript."""
@@ -60,6 +62,13 @@ def conversation_text(messages):
     return "\n\n".join(parts)
 
 
+def normalize_prompt_text(value, placeholder=PROMPT_PLACEHOLDER):
+    text = value.strip()
+    if placeholder and text.startswith(placeholder):
+        text = text[len(placeholder):].lstrip()
+    return text
+
+
 class DesktopApp:
     def __init__(self, root, store=None):
         self.root = root
@@ -67,7 +76,7 @@ class DesktopApp:
         self.busy = False
         self.last_failed_request = None
         self.access_approved = bot.access_granted
-        self.placeholder = "Ask anything, or describe what you need..."
+        self.placeholder = PROMPT_PLACEHOLDER
         self.chat_title = "What can I help you do?"
         self.copy_action_counter = 0
         self.copy_action_tags = []
@@ -83,7 +92,7 @@ class DesktopApp:
             else self.store.new_conversation())
         bot.configure_persistence(
             self.store, self.current_conversation_id,
-            self.store.get_context(self.current_conversation_id))
+            self._context_for_conversation(self.current_conversation_id))
 
         root.title("AI Workspace")
         root.geometry("1160x780")
@@ -665,9 +674,9 @@ class DesktopApp:
     def _restore_placeholder(self, _event=None):
         if not self.prompt.get("1.0", "end-1c").strip():
             self.prompt.delete("1.0", "end")
-            self.prompt.insert("1.0", "Ask anything, or describe what you need...")
+            self.prompt.insert("1.0", PROMPT_PLACEHOLDER)
             self.prompt.configure(fg=MUTED)
-            self.placeholder = "Ask anything, or describe what you need..."
+            self.placeholder = PROMPT_PLACEHOLDER
 
     def _send_on_enter(self, event):
         if event.state & 0x0001:
@@ -688,8 +697,9 @@ class DesktopApp:
     def _send(self):
         if self.busy:
             return
-        text = self.prompt.get("1.0", "end-1c").strip()
-        if not text or text == self.placeholder:
+        text = normalize_prompt_text(
+            self.prompt.get("1.0", "end-1c"), PROMPT_PLACEHOLDER)
+        if not text:
             return
         if text.lower() == "new":
             self.prompt.delete("1.0", "end")
@@ -901,7 +911,8 @@ class DesktopApp:
         try:
             self.current_conversation_id = self.store.new_conversation()
             bot.configure_persistence(
-                self.store, self.current_conversation_id, [])
+                self.store, self.current_conversation_id,
+                self._context_for_conversation(self.current_conversation_id))
         except DataStoreError as exc:
             self._set_view_status(str(exc), error=True)
             return
@@ -915,6 +926,24 @@ class DesktopApp:
     def _load_current_conversation(self):
         messages = self.store.get_messages(self.current_conversation_id)
         self._render_messages(messages)
+
+    def _context_for_conversation(self, conversation_id):
+        context = self.store.get_context(conversation_id)
+        settings = self.store.get_settings()
+        memory = settings["memory"]
+        if not memory.get("cross_chat_summaries", True):
+            return context
+
+        budget_tokens = max(1000, int(memory.get("context_budget_tokens", 100000)))
+        remaining_chars = min(32000, budget_tokens * 4 // 5)
+        summaries = []
+        for summary in self.store.get_other_conversation_summaries(conversation_id):
+            line = f"Previous conversation summary: {summary}"
+            if len(line) > remaining_chars:
+                continue
+            summaries.append(line)
+            remaining_chars -= len(line)
+        return summaries + context
 
     def _render_messages(self, messages):
         self._clear_transcript()
@@ -1103,7 +1132,7 @@ class DesktopApp:
             return
         conversation_id = self.visible_history[selection[0]]["id"]
         try:
-            context = self.store.get_context(conversation_id)
+            context = self._context_for_conversation(conversation_id)
             messages = self.store.get_messages(conversation_id)
             bot.configure_persistence(self.store, conversation_id, context)
             self.current_conversation_id = conversation_id
@@ -1134,7 +1163,9 @@ class DesktopApp:
             self.delete_history_button.configure(text="Delete")
             if conversation["id"] == self.current_conversation_id:
                 self.current_conversation_id = self.store.new_conversation()
-                bot.configure_persistence(self.store, self.current_conversation_id, [])
+                bot.configure_persistence(
+                    self.store, self.current_conversation_id,
+                    self._context_for_conversation(self.current_conversation_id))
                 self._load_current_conversation()
             self.history_records = self.store.list_conversations()
             self._refresh_history()
@@ -1144,6 +1175,12 @@ class DesktopApp:
 
     def _settings_saved(self):
         self._set_api_status()
+        try:
+            bot.configure_persistence(
+                self.store, self.current_conversation_id,
+                self._context_for_conversation(self.current_conversation_id))
+        except DataStoreError as exc:
+            self._set_view_status(str(exc), error=True)
 
     def _maybe_auto_summarize(self):
         settings = self.store.get_settings()
@@ -1166,7 +1203,7 @@ class DesktopApp:
             self.current_conversation_id, summary, through_id)
         bot.configure_persistence(
             self.store, self.current_conversation_id,
-            self.store.get_context(self.current_conversation_id))
+            self._context_for_conversation(self.current_conversation_id))
         print("  Conversation memory summary saved.", flush=True)
 
     def summarize_now(self):
@@ -1197,7 +1234,7 @@ class DesktopApp:
                 self.current_conversation_id, summary, through_id)
             bot.configure_persistence(
                 self.store, self.current_conversation_id,
-                self.store.get_context(self.current_conversation_id))
+                self._context_for_conversation(self.current_conversation_id))
             response = "Conversation memory summary saved."
         except (bot.BotError, DataStoreError) as exc:
             response = f"Could not summarize conversation: {exc}"
