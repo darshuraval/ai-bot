@@ -339,7 +339,9 @@ class WebHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.send_header(
                 "Cache-Control",
-                "no-cache" if filename in ("index.html", "sw.js")
+                "no-cache" if filename in (
+                    "index.html", "app.js", "styles.css",
+                    "manifest.webmanifest", "sw.js")
                 else "public, max-age=3600")
             self._security_headers()
             self.end_headers()
