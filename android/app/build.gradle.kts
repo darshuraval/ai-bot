@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
 }
@@ -7,7 +9,7 @@ val workspaceUrl = providers.gradleProperty("workspaceUrl")
     .orElse("https://ai-bot-web.onrender.com")
     .get()
 
-val parsedWorkspaceUrl = java.net.URI(workspaceUrl)
+val parsedWorkspaceUrl = URI(workspaceUrl)
 require(parsedWorkspaceUrl.scheme == "https" && parsedWorkspaceUrl.host != null) {
     "workspaceUrl must be an HTTPS URL."
 }
