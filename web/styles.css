@@ -52,6 +52,28 @@ button { color: inherit; }
 }
 .new-chat-button:hover, .conversation-button:hover { background: #282f40; }
 .new-chat-button span { margin-right: 8px; color: var(--accent); font-size: 18px; }
+.model-settings {
+  display: grid; gap: 8px; margin-top: 22px; padding: 13px;
+  background: #11151e; border: 1px solid var(--line); border-radius: 9px;
+}
+.model-settings h2 {
+  margin: 0 0 2px; color: #8993a8; font-size: 10px;
+  letter-spacing: .11em;
+}
+.model-settings label { color: #bdc4d2; font-size: 11px; }
+.model-settings select {
+  width: 100%; min-width: 0; padding: 8px; color: var(--text);
+  background: #1b202c; border: 1px solid #353c4d; border-radius: 7px;
+}
+.model-settings-actions { display: flex; align-items: center; justify-content: space-between; }
+.model-settings-actions .text-button { padding: 6px 2px; font-size: 11px; }
+.save-model-button {
+  padding: 7px 12px; color: white; background: var(--accent-strong);
+  border: 0; border-radius: 6px; font-size: 11px; font-weight: 650; cursor: pointer;
+}
+.save-model-button:disabled, .model-settings select:disabled { opacity: .6; }
+.model-settings-status { min-height: 14px; margin: 0; color: var(--muted); font-size: 10px; line-height: 1.4; }
+.model-settings-status.error { color: #ffaaa9; }
 .sidebar-heading {
   margin: 28px 8px 10px; color: #7d8699; font-size: 10px;
   font-weight: 700; letter-spacing: .12em;

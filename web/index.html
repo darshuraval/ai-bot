@@ -32,6 +32,23 @@
           <button id="close-sidebar" class="icon-button close-sidebar" type="button" aria-label="Close conversations">×</button>
         </div>
         <button id="new-chat" class="new-chat-button" type="button"><span aria-hidden="true">＋</span> New conversation</button>
+        <section class="model-settings" aria-labelledby="model-settings-title">
+          <h2 id="model-settings-title">AI MODEL</h2>
+          <label for="model-mode">Model selection</label>
+          <select id="model-mode">
+            <option value="auto">Automatic (fallback enabled)</option>
+            <option value="manual">Choose a model</option>
+          </select>
+          <div id="manual-model-controls" hidden>
+            <label for="model-choice">Model</label>
+            <select id="model-choice" aria-describedby="model-settings-status"></select>
+          </div>
+          <div class="model-settings-actions">
+            <button id="refresh-models" class="text-button" type="button">Refresh models</button>
+            <button id="save-model" class="save-model-button" type="button">Save</button>
+          </div>
+          <p id="model-settings-status" class="model-settings-status" role="status"></p>
+        </section>
         <p class="sidebar-heading">YOUR CONVERSATIONS</p>
         <nav id="conversation-list" class="conversation-list" aria-label="Conversations"></nav>
         <div class="sidebar-footer">

@@ -16,6 +16,14 @@ never saved in the web app's database. Supported provider names are `gemini`,
 cannot reach Ollama running only on your personal computer unless you configure
 a secure, reachable endpoint.
 
+In the web sidebar, use **AI MODEL** to choose automatic model selection or
+select one available model manually. **Refresh models** fetches the current
+provider model list using the server-side API key. Automatic mode starts with
+`WEB_MODEL` when configured, then tries available models after model-related
+HTTP 400/404/422 errors and remembers a working fallback. Manual mode keeps the
+chosen model and does not switch automatically. This preference is shared by
+all signed-in devices and stored in the configured database.
+
 ### Run locally with Docker
 
 Copy `.env.example` to `.env`, replace the workspace password and session
