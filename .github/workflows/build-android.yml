@@ -1,0 +1,100 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      web_url:
+        description: "HTTPS URL of the deployed web workspace"
+        required: true
+        type: string
+      version:
+        description: "Existing GitHub Release version (for example 1.0.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate app URL and version
+        shell: bash
+        env:
+          WEB_URL: ${{ inputs.web_url }}
+          APP_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$WEB_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^[:space:]]*)?$ ]]; then
+            echo "Enter a valid HTTPS web app URL." >&2
+            exit 1
+          fi
+          if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Version must use MAJOR.MINOR.PATCH (for example 1.0.1)." >&2
+            exit 1
+          fi
+
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Build installable APK
+        id: build
+        working-directory: android
+        env:
+          WEB_APP_URL: ${{ inputs.web_url }}
+          APP_VERSION: ${{ inputs.version }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" \
+             && -n "$ANDROID_KEYSTORE_PASSWORD" \
+             && -n "$ANDROID_KEY_ALIAS" \
+             && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release-keystore.jks
+            echo "variant=release" >> "$GITHUB_OUTPUT"
+            export ANDROID_KEYSTORE_PATH="$PWD/release-keystore.jks"
+            gradle --no-daemon assembleRelease \
+              -PworkspaceUrl="$WEB_APP_URL" -PversionName="$APP_VERSION"
+            rm -f release-keystore.jks
+          else
+            echo "variant=debug" >> "$GITHUB_OUTPUT"
+            gradle --no-daemon assembleDebug \
+              -PworkspaceUrl="$WEB_APP_URL" -PversionName="$APP_VERSION"
+          fi
+          gh release view "v$APP_VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AIWorkspace-android-${{ inputs.version }}
+          path: android/app/build/outputs/apk/${{ steps.build.outputs.variant }}/app-${{ steps.build.outputs.variant }}.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_VERSION: ${{ inputs.version }}
+          APK_VARIANT: ${{ steps.build.outputs.variant }}
+        run: |
+          gh release upload "v$APP_VERSION" \
+            "android/app/build/outputs/apk/$APK_VARIANT/app-$APK_VARIANT.apk#AIWorkspace-android.apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
