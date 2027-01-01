@@ -11,8 +11,15 @@ const sendButton = document.querySelector("#send-button");
 const title = document.querySelector("#conversation-title");
 const sidebar = document.querySelector("#sidebar");
 const scrim = document.querySelector("#sidebar-scrim");
+const modelMode = document.querySelector("#model-mode");
+const modelChoice = document.querySelector("#model-choice");
+const manualModelControls = document.querySelector("#manual-model-controls");
+const modelSettingsStatus = document.querySelector("#model-settings-status");
+const refreshModelsButton = document.querySelector("#refresh-models");
+const saveModelButton = document.querySelector("#save-model");
 let currentId = null;
 let sending = false;
+let configuredModel = "";
 
 async function request(path, options = {}) {
   const response = await fetch(path, {
@@ -42,7 +49,7 @@ function showWorkspace() {
   messageInput.focus();
 }
 
-function addMessage(role, content, isError = false) {
+function addMessage(role, content, isError = false, detail = "") {
   welcome.hidden = true;
   const row = document.createElement("div");
   row.className = `message ${role}${isError ? " error" : ""}`;
@@ -51,7 +58,7 @@ function addMessage(role, content, isError = false) {
   if (role === "assistant") {
     const label = document.createElement("span");
     label.className = "message-label";
-    label.textContent = "ASSISTANT";
+    label.textContent = detail ? `ASSISTANT · ${detail}` : "ASSISTANT";
     bubble.append(label);
   }
   const text = document.createElement("span");
@@ -72,6 +79,80 @@ function setSidebar(open) {
   sidebar.classList.toggle("open", open);
   scrim.classList.toggle("visible", open);
 }
+
+function setModelStatus(message, isError = false) {
+  modelSettingsStatus.textContent = message;
+  modelSettingsStatus.classList.toggle("error", isError);
+}
+
+async function loadModels(selectedModel = modelChoice.value) {
+  refreshModelsButton.disabled = true;
+  setModelStatus("Loading available models…");
+  try {
+    const data = await request("/api/models");
+    modelChoice.replaceChildren();
+    for (const model of data.models) {
+      const option = document.createElement("option");
+      option.value = model;
+      option.textContent = model;
+      modelChoice.append(option);
+    }
+    if (selectedModel && data.models.includes(selectedModel)) {
+      modelChoice.value = selectedModel;
+    }
+    setModelStatus(`${data.models.length} models available.`);
+  } catch (error) {
+    setModelStatus(error.message, true);
+  } finally {
+    refreshModelsButton.disabled = false;
+  }
+}
+
+async function loadModelSettings() {
+  const settings = await request("/api/settings");
+  configuredModel = settings.model || "";
+  modelMode.value = settings.mode;
+  manualModelControls.hidden = settings.mode !== "manual";
+  if (settings.mode === "manual") await loadModels(settings.model);
+  document.querySelector("#provider-label").textContent =
+    `${settings.provider} · ${settings.mode === "auto" ? "Automatic" : settings.model}`;
+}
+
+modelMode.addEventListener("change", () => {
+  manualModelControls.hidden = modelMode.value !== "manual";
+  if (modelMode.value === "manual" && !modelChoice.options.length) {
+    void loadModels(configuredModel);
+  }
+});
+
+refreshModelsButton.addEventListener("click", () => {
+  void loadModels(modelChoice.value || configuredModel);
+});
+
+saveModelButton.addEventListener("click", async () => {
+  saveModelButton.disabled = true;
+  setModelStatus("Saving model preference…");
+  try {
+    const settings = await request("/api/settings", {
+      method: "POST",
+      body: JSON.stringify({
+        mode: modelMode.value,
+        model: modelMode.value === "manual" ? modelChoice.value : "",
+      }),
+    });
+    configuredModel = settings.model;
+    document.querySelector("#provider-label").textContent =
+      `${document.querySelector("#provider-label").textContent.split(" · ")[0]} · ${
+        settings.mode === "auto" ? "Automatic" : settings.model}`;
+    setModelStatus(settings.mode === "auto"
+      ? "Automatic selection saved. A compatible model will be tried if the default fails."
+      : `Using ${settings.model}.`);
+  } catch (error) {
+    setModelStatus(error.message, true);
+  } finally {
+    saveModelButton.disabled = false;
+  }
+});
 
 async function loadConversations(selectFirst = false) {
   const data = await request("/api/conversations");
@@ -127,8 +208,7 @@ loginForm.addEventListener("submit", async (event) => {
       body: JSON.stringify({ password }),
     });
     loginForm.reset();
-    const data = await request("/api/me");
-    document.querySelector("#provider-label").textContent = data.provider;
+    await loadModelSettings();
     showWorkspace();
     await loadConversations(true);
   } catch (error) {
@@ -194,7 +274,14 @@ messageForm.addEventListener("submit", async (event) => {
       { method: "POST", body: JSON.stringify({ content }) },
     );
     typing.remove();
-    addMessage("assistant", answer.content);
+    addMessage(
+      "assistant", answer.content, false,
+      `${answer.provider} · ${answer.model}`,
+    );
+    if (answer.mode === "auto") {
+      document.querySelector("#provider-label").textContent =
+        `${answer.provider} · Automatic (${answer.model})`;
+    }
     await loadConversations();
     list.querySelectorAll(".conversation-button").forEach((item) => {
       item.classList.toggle("active", item.textContent === title.textContent);
@@ -215,8 +302,7 @@ async function start() {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
   try {
-    const data = await request("/api/me");
-    document.querySelector("#provider-label").textContent = data.provider;
+    await loadModelSettings();
     showWorkspace();
     await loadConversations(true);
   } catch {

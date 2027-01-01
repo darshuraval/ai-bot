@@ -1,4 +1,4 @@
-const CACHE = "ai-workspace-shell-v1";
+const CACHE = "ai-workspace-shell-v2";
 const SHELL = ["/", "/styles.css", "/app.js", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {

@@ -26,6 +26,7 @@ SESSION_LIFETIME = 14 * 24 * 60 * 60
 MAX_BODY_BYTES = 64 * 1024
 MAX_PROMPT_LENGTH = 8000
 MAX_CONTEXT_MESSAGES = 20
+MODEL_PREFERENCE_KEY = "model_preference"
 STATIC_FILES = {
     "/": "index.html",
     "/index.html": "index.html",
@@ -114,6 +115,10 @@ def _initialize_database():
             );
             CREATE INDEX IF NOT EXISTS web_messages_conversation
                 ON web_messages(conversation_id, id);
+            CREATE TABLE IF NOT EXISTS web_settings (
+                name TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """ % message_id
         )
         if DATABASE_URL:
@@ -158,8 +163,6 @@ def _provider_config():
     if provider not in provider_api.PROVIDER_LABELS:
         raise WebAppError("WEB_PROVIDER is not a supported provider.")
     model = os.getenv("WEB_MODEL", "").strip()
-    if not model:
-        raise WebAppError("Set WEB_MODEL to a model supported by your provider.")
     config = {}
     base_url = os.getenv("WEB_BASE_URL", "").strip()
     if base_url:
@@ -171,8 +174,48 @@ def _provider_config():
     return provider, model, config, api_key
 
 
-def _assistant_reply(history, prompt):
-    provider, model, config, api_key = _provider_config()
+def _model_preference():
+    with _connect() as connection:
+        row = _execute(
+            connection, "SELECT value FROM web_settings WHERE name = ?",
+            (MODEL_PREFERENCE_KEY,)).fetchone()
+    if not row:
+        return {"mode": "auto", "model": ""}
+    try:
+        preference = json.loads(row["value"])
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise WebAppError("Saved model preference is invalid.") from exc
+    if (not isinstance(preference, dict)
+            or preference.get("mode") not in ("auto", "manual")
+            or not isinstance(preference.get("model", ""), str)):
+        raise WebAppError("Saved model preference is invalid.")
+    return preference
+
+
+def _available_models():
+    provider, _, config, api_key = _provider_config()
+    try:
+        models = provider_api.discover_models(provider, config, api_key)
+    except provider_api.ProviderError as exc:
+        raise WebAppError(str(exc)) from exc
+    if not models:
+        raise WebAppError(
+            f"No models are available for {provider_api.PROVIDER_LABELS[provider]}.")
+    return models
+
+
+def _save_model_preference(preference):
+    serialized = json.dumps(preference, ensure_ascii=True)
+    with _connect() as connection:
+        _execute(
+            connection,
+            "INSERT INTO web_settings (name, value) VALUES (?, ?) "
+            "ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+            (MODEL_PREFERENCE_KEY, serialized))
+
+
+def _assistant_reply(history, prompt, model):
+    provider, _, config, api_key = _provider_config()
     transcript = "\n".join(
         f"{'User' if item['role'] == 'user' else 'Assistant'}: {item['content']}"
         for item in history[-MAX_CONTEXT_MESSAGES:])
@@ -296,7 +339,9 @@ class WebHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.send_header(
                 "Cache-Control",
-                "no-cache" if filename in ("index.html", "sw.js")
+                "no-cache" if filename in (
+                    "index.html", "app.js", "styles.css",
+                    "manifest.webmanifest", "sw.js")
                 else "public, max-age=3600")
             self._security_headers()
             self.end_headers()
@@ -307,13 +352,39 @@ class WebHandler(BaseHTTPRequestHandler):
                 return
             try:
                 provider, model, _, _ = _provider_config()
+                preference = _model_preference()
                 self._json(HTTPStatus.OK, {
                     "authenticated": True,
                     "provider": provider_api.PROVIDER_LABELS[provider],
-                    "model": model,
+                    "mode": preference["mode"],
+                    "model": (preference["model"] if preference["mode"] == "manual"
+                              else preference["model"] or model or "Automatic"),
                 })
             except WebAppError as exc:
                 self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+            return
+        if path == "/api/settings":
+            if not self._authenticated():
+                return
+            try:
+                provider, default_model, _, _ = _provider_config()
+                preference = _model_preference()
+                self._json(HTTPStatus.OK, {
+                    "provider": provider_api.PROVIDER_LABELS[provider],
+                    "mode": preference["mode"],
+                    "model": (preference["model"] if preference["mode"] == "manual"
+                              else preference["model"] or default_model),
+                })
+            except WebAppError as exc:
+                self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+            return
+        if path == "/api/models":
+            if not self._authenticated():
+                return
+            try:
+                self._json(HTTPStatus.OK, {"models": _available_models()})
+            except WebAppError as exc:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
             return
         if path == "/api/conversations":
             if not self._authenticated():
@@ -402,6 +473,34 @@ class WebHandler(BaseHTTPRequestHandler):
         except WebAppError as exc:
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
+        if path == "/api/settings":
+            mode = body.get("mode")
+            model = body.get("model", "")
+            if mode not in ("auto", "manual"):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Choose automatic or manual model selection."})
+                return
+            if mode == "manual":
+                if not isinstance(model, str) or not model.strip():
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "Choose a model first."})
+                    return
+                try:
+                    models = _available_models()
+                except WebAppError as exc:
+                    self._json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
+                    return
+                if model not in models:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "That model is not available for the configured provider."})
+                    return
+                preference = {"mode": "manual", "model": model}
+            else:
+                preference = {"mode": "auto", "model": ""}
+            try:
+                _save_model_preference(preference)
+            except (*_database_errors(), WebAppError) as exc:
+                self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                return
+            self._json(HTTPStatus.OK, preference)
+            return
         if path == "/api/conversations":
             conversation_id = str(uuid.uuid4())
             now = _utc_now()
@@ -448,7 +547,43 @@ class WebHandler(BaseHTTPRequestHandler):
                     "WHERE id = ?",
                     (now, prompt[:64], conversation_id))
             try:
-                answer = _assistant_reply(history, prompt)
+                provider, default_model, _, _ = _provider_config()
+                preference = _model_preference()
+                if preference["mode"] == "manual":
+                    models_to_try = [preference["model"]]
+                else:
+                    preferred_model = preference["model"] or default_model
+                    models_to_try = [preferred_model] if preferred_model else []
+                    if not models_to_try:
+                        models_to_try = _available_models()[:1]
+                if not models_to_try:
+                    raise WebAppError("No model is configured or available.")
+                used_model = models_to_try[0]
+                try:
+                    answer = _assistant_reply(history, prompt, used_model)
+                except provider_api.ProviderError as first_error:
+                    if (preference["mode"] != "auto"
+                            or first_error.status_code not in (400, 404, 422)):
+                        raise
+                    available = _available_models()
+                    fallbacks = [
+                        model for model in available if model not in models_to_try]
+                    if not fallbacks:
+                        raise first_error
+                    last_error = first_error
+                    for fallback_model in fallbacks:
+                        used_model = fallback_model
+                        try:
+                            answer = _assistant_reply(history, prompt, used_model)
+                            _save_model_preference({
+                                "mode": "auto", "model": used_model})
+                            break
+                        except provider_api.ProviderError as exc:
+                            if exc.status_code not in (400, 404, 422):
+                                raise
+                            last_error = exc
+                    else:
+                        raise last_error
             except (WebAppError, provider_api.ProviderError) as exc:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
                 return
@@ -466,7 +601,11 @@ class WebHandler(BaseHTTPRequestHandler):
                 _execute(connection,
                     "UPDATE web_conversations SET updated_at = ? WHERE id = ?",
                     (now, conversation_id))
-            self._json(HTTPStatus.CREATED, {"role": "assistant", "content": answer})
+            self._json(HTTPStatus.CREATED, {
+                "role": "assistant", "content": answer,
+                "model": used_model, "provider": provider_api.PROVIDER_LABELS[provider],
+                "mode": preference["mode"],
+            })
             return
         self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
 

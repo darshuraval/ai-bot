@@ -113,6 +113,89 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(json.loads(response.body)["status"], "ok")
 
+    def test_model_settings_can_switch_between_auto_and_manual(self):
+        cookie = self._login()
+        with patch("web_app._available_models", return_value=[
+                "gemini-3.5-flash-lite", "gemini-2.5-flash"]):
+            response = self._request(
+                "/api/settings", "POST",
+                {"mode": "manual", "model": "gemini-2.5-flash"}, cookie)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(json.loads(response.body)["model"], "gemini-2.5-flash")
+
+        response = self._request("/api/settings", cookie=cookie)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(json.loads(response.body)["mode"], "manual")
+        self.assertEqual(json.loads(response.body)["model"], "gemini-2.5-flash")
+
+        response = self._request(
+            "/api/settings", "POST", {"mode": "auto"}, cookie)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(json.loads(response.body)["mode"], "auto")
+
+    def test_manual_model_must_be_available_from_provider(self):
+        cookie = self._login()
+        with patch("web_app._available_models", return_value=["gemini-valid"]):
+            response = self._request(
+                "/api/settings", "POST",
+                {"mode": "manual", "model": "not-a-real-model"}, cookie)
+        self.assertEqual(response.status, 400)
+
+    def test_model_list_requires_sign_in(self):
+        response = self._request("/api/models")
+        self.assertEqual(response.status, 401)
+
+    def test_automatic_model_selection_falls_back_and_remembers_model(self):
+        cookie = self._login()
+        response = self._request("/api/conversations", "POST", {}, cookie)
+        conversation_id = json.loads(response.body)["id"]
+        self.assistant.stop()
+        assistant = patch(
+            "web_app._assistant_reply",
+            side_effect=[
+                web_app.provider_api.ProviderError("model invalid", 400),
+                "Fallback response",
+            ])
+        assistant.start()
+        self.addCleanup(assistant.stop)
+
+        with patch("web_app._available_models", return_value=[
+                "test-model", "valid-fallback"]):
+            response = self._request(
+                f"/api/conversations/{conversation_id}/messages",
+                "POST", {"content": "hello"}, cookie)
+        self.assertEqual(response.status, 201)
+        answer = json.loads(response.body)
+        self.assertEqual(answer["content"], "Fallback response")
+        self.assertEqual(answer["model"], "valid-fallback")
+        self.assertEqual(answer["mode"], "auto")
+        self.assertEqual(
+            web_app._model_preference(),
+            {"mode": "auto", "model": "valid-fallback"})
+
+    def test_manual_model_does_not_fallback_on_error(self):
+        cookie = self._login()
+        with patch("web_app._available_models", return_value=["chosen-model"]):
+            self._request(
+                "/api/settings", "POST",
+                {"mode": "manual", "model": "chosen-model"}, cookie)
+        response = self._request("/api/conversations", "POST", {}, cookie)
+        conversation_id = json.loads(response.body)["id"]
+
+        self.assistant.stop()
+        assistant = patch(
+            "web_app._assistant_reply",
+            side_effect=web_app.provider_api.ProviderError("invalid model", 400))
+        mock_assistant = assistant.start()
+        self.addCleanup(assistant.stop)
+
+        response = self._request(
+            f"/api/conversations/{conversation_id}/messages",
+            "POST", {"content": "hello"}, cookie)
+        self.assertEqual(response.status, 502)
+        mock_assistant.assert_called_once()
+        self.assertEqual(mock_assistant.call_args.args[2], "chosen-model")
+
     def test_postgres_queries_use_driver_placeholders(self):
         connection = RecordingConnection()
         with patch.object(web_app, "DATABASE_URL", "postgresql://example"):
