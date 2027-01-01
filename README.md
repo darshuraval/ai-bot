@@ -2,6 +2,62 @@
 
 A Windows PC assistant with selectable hosted and local AI providers.
 
+## Access it from a browser, Mac, or iPhone
+
+The repository also includes a private, installable web companion. It provides
+AI chat and conversations synced through the server's SQLite database; it does
+not control the computer hosting the service or access your screen or files.
+The existing Windows desktop app retains its separate PC-control features.
+
+The web companion uses the provider and model configured by environment
+variables. Provider API keys are read only from the server environment and
+never saved in the web app's database. Supported provider names are `gemini`,
+`openai`, `anthropic`, `openai_compatible`, and `ollama`. A hosted service
+cannot reach Ollama running only on your personal computer unless you configure
+a secure, reachable endpoint.
+
+### Run locally with Docker
+
+Copy `.env.example` to `.env`, replace the workspace password and session
+secret with long random values, and set your provider, model, and provider API
+key. Do not commit `.env` or put real keys in source control. Then run:
+
+```sh
+docker compose up --build
+```
+
+Open `http://localhost:8000`. Docker Compose keeps chat history in its named
+`ai-workspace-data` volume. The web app can also run directly with
+`python web_app.py` after installing `requirements-web.txt`; set
+`AI_DATA_DIR` to a directory that is backed up and persists between restarts.
+
+### Publish on a hosting provider
+
+Use the included `Dockerfile` on a host that supports Python containers. Set
+`WEB_APP_PASSWORD`, `WEB_SESSION_SECRET`, `WEB_PROVIDER`, and `WEB_MODEL` in
+the host's secret/environment settings, plus the API key for that provider.
+Set `WEB_SECURE_COOKIE=true` when served over HTTPS. Attach persistent storage
+at `/data` (or set `AI_DATA_DIR` to its mount path); without persistent storage,
+conversation history can be lost during redeploys. Use HTTPS, keep secrets out
+of GitHub, and back up the data directory. This container is intended to run as
+a single web service with persistent SQLite storage.
+
+Once published at an HTTPS URL, open it in Safari on iPhone and choose **Share
+> Add to Home Screen**. On Mac, use the browser's **Add to Dock** or install-app
+option when available. It also works as a regular website on desktop browsers.
+
+### Publish a GitHub release manually
+
+After the workflow is on the repository's default branch, open **Actions >
+Publish release > Run workflow**, enter a new version such as `v1.2.3`, and run
+it. GitHub Actions builds the Windows `.exe`, publishes the web container to
+GitHub Container Registry as `ghcr.io/darshuraval/ai-bot-web:<version>` and
+`latest`, and attaches the `.exe` to a GitHub Release. The container image is
+not a running website; deploy it to a host with HTTPS and persistent storage
+using the instructions above. GitHub may make the new container package
+private by default; adjust its package access or configure your host to pull it.
+This workflow does not build an Android APK.
+
 ## Setup
 
 Run these in PowerShell from this folder.

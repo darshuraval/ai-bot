@@ -2,7 +2,10 @@
 import os
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
+import data_store
 from data_store import DataStore
 
 
@@ -25,6 +28,13 @@ class DataStoreTests(unittest.TestCase):
         self.assertEqual(loaded["memory"]["summary_threshold"], 0.8)
         self.assertFalse(loaded["memory"]["cross_chat_summaries"])
         self.assertFalse(self.store.credentials_path.exists())
+
+    def test_frozen_app_data_uses_local_app_data_directory(self):
+        with patch.object(data_store.sys, "frozen", True, create=True):
+            with patch.dict(os.environ, {"LOCALAPPDATA": self.temporary.name}):
+                self.assertEqual(
+                    data_store._application_root(),
+                    Path(self.temporary.name) / "AIWorkspace")
 
     def test_conversation_history_and_summary_resume_at_checkpoint(self):
         conversation_id = self.store.new_conversation()
