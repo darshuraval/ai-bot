@@ -227,6 +227,35 @@ def _optional_int(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _generate_gemini_content(client, types, model, contents, system,
+                             thinking_off):
+    if thinking_off:
+        generation_config = types.GenerateContentConfig(
+            system_instruction=system,
+            response_mime_type="application/json",
+            thinking_config=types.ThinkingConfig(thinking_budget=0))
+    else:
+        generation_config = types.GenerateContentConfig(
+            system_instruction=system,
+            response_mime_type="application/json")
+    try:
+        return client.models.generate_content(
+            model=model, contents=_google_contents(contents),
+            config=generation_config)
+    except Exception as exc:
+        if not thinking_off or getattr(exc, "code", None) != 400:
+            raise
+
+    # Thinking controls differ across Gemini model generations. Retry once
+    # without the optional budget when the selected model rejects that option.
+    generation_config = types.GenerateContentConfig(
+        system_instruction=system,
+        response_mime_type="application/json")
+    return client.models.generate_content(
+        model=model, contents=_google_contents(contents),
+        config=generation_config)
+
+
 def generate_json(provider, config, model, contents, system, api_key,
                   thinking_off=True):
     text, images = _extract_content(contents)
@@ -240,19 +269,8 @@ def generate_json(provider, config, model, contents, system, api_key,
             client = genai.Client(
                 api_key=api_key,
                 http_options=types.HttpOptions(timeout=40000))
-            if thinking_off:
-                generation_config = types.GenerateContentConfig(
-                    system_instruction=system,
-                    response_mime_type="application/json",
-                    thinking_config=types.ThinkingConfig(thinking_budget=0))
-            else:
-                generation_config = types.GenerateContentConfig(
-                    system_instruction=system,
-                    response_mime_type="application/json")
-            response = client.models.generate_content(
-                model=model,
-                contents=_google_contents(contents),
-                config=generation_config)
+            response = _generate_gemini_content(
+                client, types, model, contents, system, thinking_off)
         except Exception as exc:
             raise ProviderError(
                 f"Gemini request failed: {exc}",

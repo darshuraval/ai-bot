@@ -1,5 +1,8 @@
 """Provider adapter tests that never send network requests."""
+import sys
+import types
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import provider_api
@@ -82,6 +85,60 @@ class ProviderApiTests(unittest.TestCase):
     def test_missing_required_key_is_reported(self):
         with self.assertRaisesRegex(provider_api.ProviderError, "Anthropic API key"):
             provider_api.discover_models("anthropic", {}, "")
+
+    def test_gemini_retries_without_unsupported_thinking_budget(self):
+        observed_configs = []
+
+        class BadRequest(Exception):
+            code = 400
+
+        class Client:
+            def __init__(self, **_kwargs):
+                self.models = self
+
+            def generate_content(self, **kwargs):
+                observed_configs.append(kwargs["config"])
+                if len(observed_configs) == 1:
+                    raise BadRequest("invalid thinking configuration")
+                return SimpleNamespace(
+                    text='{"action":"reply","text":"Hello."}',
+                    usage_metadata=SimpleNamespace(
+                        prompt_token_count=3, candidates_token_count=2))
+
+        class GenaiTypes:
+            @staticmethod
+            def HttpOptions(**kwargs):
+                return kwargs
+
+            @staticmethod
+            def ThinkingConfig(**kwargs):
+                return kwargs
+
+            @staticmethod
+            def GenerateContentConfig(**kwargs):
+                return kwargs
+
+        genai = types.ModuleType("google.genai")
+        genai.Client = Client
+        google = types.ModuleType("google")
+        google.genai = genai
+        genai_types = types.ModuleType("google.genai.types")
+        genai_types.HttpOptions = GenaiTypes.HttpOptions
+        genai_types.ThinkingConfig = GenaiTypes.ThinkingConfig
+        genai_types.GenerateContentConfig = GenaiTypes.GenerateContentConfig
+
+        with patch.dict(sys.modules, {
+                "google": google,
+                "google.genai": genai,
+                "google.genai.types": genai_types}):
+            result = provider_api.generate_json(
+                "gemini", {}, "model-x", ["hello"], "system", "test-key")
+
+        self.assertEqual(len(observed_configs), 2)
+        self.assertIn("thinking_config", observed_configs[0])
+        self.assertNotIn("thinking_config", observed_configs[1])
+        self.assertEqual(result["input_tokens"], 3)
+        self.assertEqual(result["output_tokens"], 2)
 
 
 if __name__ == "__main__":
